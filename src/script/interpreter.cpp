@@ -447,6 +447,34 @@ static bool EvalChecksigOp(std::vector<valtype>& stack, bool verify, CScript::co
     return true;
 }
 
+/** Helper for OP_CHECKSIGADD.
+ *
+ * Performs the signature check (via EvalChecksig) and the stack manipulation
+ * associated with it. OP_CHECKSIGADD is only available in Tapscript.
+ * A return value of false means the script fails entirely (serror is set).
+ */
+static bool EvalChecksigAddOp(std::vector<valtype>& stack, CScript::const_iterator pbegincodehash, CScript::const_iterator pend, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror)
+{
+    // OP_CHECKSIGADD is only available in Tapscript
+    if (sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+
+    // (sig num pubkey -- num)
+    if (stack.size() < 3) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+
+    const valtype& sig = stacktop(-3);
+    const bool fRequireMinimal = (flags & SCRIPT_VERIFY_MINIMALDATA) != 0;
+    const CScriptNum num(stacktop(-2), fRequireMinimal);
+    const valtype& pubkey = stacktop(-1);
+
+    bool success = true;
+    if (!EvalChecksig(sig, pubkey, pbegincodehash, pend, execdata, flags, checker, sigversion, serror, success)) return false;
+    popstack(stack);
+    popstack(stack);
+    popstack(stack);
+    stack.push_back((num + (success ? 1 : 0)).getvch());
+    return true;
+}
+
 bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
 {
     static const CScriptNum bnZero(0);
@@ -1101,25 +1129,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     break;
 
                 case OP_CHECKSIGADD:
-                {
-                    // OP_CHECKSIGADD is only available in Tapscript
-                    if (sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
-
-                    // (sig num pubkey -- num)
-                    if (stack.size() < 3) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
-
-                    const valtype& sig = stacktop(-3);
-                    const CScriptNum num(stacktop(-2), fRequireMinimal);
-                    const valtype& pubkey = stacktop(-1);
-
-                    bool success = true;
-                    if (!EvalChecksig(sig, pubkey, pbegincodehash, pend, execdata, flags, checker, sigversion, serror, success)) return false;
-                    popstack(stack);
-                    popstack(stack);
-                    popstack(stack);
-                    stack.push_back((num + (success ? 1 : 0)).getvch());
-                }
-                break;
+                    if (!EvalChecksigAddOp(stack, pbegincodehash, pend, execdata, flags, checker, sigversion, serror)) return false;
+                    break;
 
                 case OP_CHECKMULTISIG:
                 case OP_CHECKMULTISIGVERIFY:
