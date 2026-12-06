@@ -163,6 +163,9 @@ std::string GetOpName(opcodetype opcode)
     // Duplicate of OP_CHECKSIG (see the comment on its definition in script.h)
     case OP_CHECKSIG2              : return "OP_CHECKSIG2";
 
+    // Duplicate of OP_CHECKSIGADD (see the comment on its definition in script.h)
+    case OP_CHECKSIGADD2           : return "OP_CHECKSIGADD2";
+
     case OP_INVALIDOPCODE          : return "OP_INVALIDOPCODE";
 
     } // no default case, so the compiler can warn about missing cases
@@ -415,12 +418,13 @@ bool GetScriptOp(CScriptBase::const_iterator& pc, CScriptBase::const_iterator en
 
 bool IsOpSuccess(const opcodetype& opcode)
 {
-    // Note that opcode 187 is not OP_SUCCESSx: it is OP_CHECKSIG2, a duplicate
-    // of OP_CHECKSIG that can be deactivated independently of OP_CHECKSIG.
+    // Note that opcodes 187 and 188 are not OP_SUCCESSx: they are OP_CHECKSIG2
+    // and OP_CHECKSIGADD2, duplicates of OP_CHECKSIG and OP_CHECKSIGADD that
+    // can be deactivated independently of those opcodes.
     return opcode == 80 || opcode == 98 || (opcode >= 126 && opcode <= 129) ||
            (opcode >= 131 && opcode <= 134) || (opcode >= 137 && opcode <= 138) ||
            (opcode >= 141 && opcode <= 142) || (opcode >= 149 && opcode <= 153) ||
-           (opcode >= 188 && opcode <= 254);
+           (opcode >= 189 && opcode <= 254);
 }
 
 bool CheckMinimalPush(const std::vector<unsigned char>& data, opcodetype opcode) {

@@ -1142,6 +1142,15 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     if (!EvalChecksigOp(stack, /*verify=*/false, pbegincodehash, pend, execdata, flags, checker, sigversion, serror)) return false;
                     break;
 
+                case OP_CHECKSIGADD2:
+                    // OP_CHECKSIGADD2 is a duplicate of OP_CHECKSIGADD, added so
+                    // that OP_CHECKSIGADD can be deactivated in the future
+                    // without affecting OP_CHECKSIGADD2 (and vice versa). Its
+                    // verification logic simply calls the existing OP_CHECKSIGADD
+                    // logic (including the Tapscript-only availability check).
+                    if (!EvalChecksigAddOp(stack, pbegincodehash, pend, execdata, flags, checker, sigversion, serror)) return false;
+                    break;
+
                 case OP_CHECKMULTISIG:
                 case OP_CHECKMULTISIGVERIFY:
                 {
