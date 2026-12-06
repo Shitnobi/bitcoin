@@ -1103,10 +1103,122 @@ BOOST_AUTO_TEST_CASE(script_checksig2)
     // are unaffected.
     BOOST_CHECK(!IsOpSuccess(OP_CHECKSIG2));
     BOOST_CHECK(!IsOpSuccess(OP_CHECKSIGADD)); // unchanged: a real opcode, not OP_SUCCESSx
-    BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(188))); // the OP_SUCCESSx range now starts at 188
+    BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(189))); // the OP_SUCCESSx range now starts at 189
     BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(254)));
     BOOST_CHECK(!IsOpSuccess(static_cast<opcodetype>(255)));
     BOOST_CHECK_EQUAL(GetOpName(OP_CHECKSIG2), "OP_CHECKSIG2");
+}
+
+BOOST_AUTO_TEST_CASE(script_checksigadd2)
+{
+    // OP_CHECKSIGADD2 is a duplicate of OP_CHECKSIGADD in Tapscript: its
+    // verification logic simply calls the existing OP_CHECKSIGADD code. Verify
+    // that it is not available outside Tapscript, that it behaves exactly like
+    // OP_CHECKSIGADD, and that its opcode number is no longer an OP_SUCCESSx
+    // number.
+
+    // OP_CHECKSIGADD2 is not available in pre-Tapscript contexts.
+    {
+        std::vector<std::vector<unsigned char>> stack;
+        ScriptExecutionData execdata;
+        ScriptError err;
+        BOOST_CHECK_MESSAGE(!EvalScript(stack, CScript() << OP_CHECKSIGADD2, gFlags, BaseSignatureChecker(), SigVersion::BASE, execdata, &err), "OP_CHECKSIGADD2 in BASE should fail");
+        BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_BAD_OPCODE, "OP_CHECKSIGADD2 in BASE should be a bad opcode");
+        BOOST_CHECK_MESSAGE(!EvalScript(stack, CScript() << OP_CHECKSIGADD2, gFlags, BaseSignatureChecker(), SigVersion::WITNESS_V0, execdata, &err), "OP_CHECKSIGADD2 in WITNESS_V0 should fail");
+        BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_BAD_OPCODE, "OP_CHECKSIGADD2 in WITNESS_V0 should be a bad opcode");
+    }
+
+    const std::vector<unsigned char> sig_dummy(64, 0x01);
+    const std::vector<unsigned char> pubkey32(32, 0x02);
+    const std::vector<unsigned char> num_one(1, 0x01); // CScriptNum(1), minimally encoded
+    const std::vector<unsigned char> num_two(1, 0x02); // CScriptNum(2), minimally encoded
+
+    // Run a script in Tapscript with the mock checker, returning the result and
+    // the resulting stack.
+    const auto run_tapscript = [](const CScript& script, std::vector<std::vector<unsigned char>> stack, bool accept, ScriptError& err) {
+        ScriptExecutionData execdata;
+        execdata.m_validation_weight_left_init = true;
+        execdata.m_validation_weight_left = 10000;
+        MockTapscriptSignatureChecker checker(accept);
+        const bool result = EvalScript(stack, script, SCRIPT_VERIFY_NONE, checker, SigVersion::TAPSCRIPT, execdata, &err);
+        return std::make_pair(result, std::move(stack));
+    };
+
+    // A valid signature pushes the incremented number, and the result is
+    // identical to OP_CHECKSIGADD.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{sig_dummy, num_one, pubkey32};
+        ScriptError err_csa{}, err_csa2{};
+        auto [res_csa, stack_csa] = run_tapscript(CScript() << OP_CHECKSIGADD, stack_in, true, err_csa);
+        auto [res_csa2, stack_csa2] = run_tapscript(CScript() << OP_CHECKSIGADD2, stack_in, true, err_csa2);
+        BOOST_CHECK(res_csa);
+        BOOST_CHECK(res_csa2);
+        BOOST_CHECK(stack_csa == stack_csa2);
+        BOOST_CHECK(stack_csa2.size() == 1);
+        BOOST_CHECK(stack_csa2[0] == num_two); // 1 + 1 = 2
+        BOOST_CHECK(err_csa == SCRIPT_ERR_OK);
+        BOOST_CHECK(err_csa2 == SCRIPT_ERR_OK);
+    }
+
+    // A non-empty but rejected signature fails the script, exactly like OP_CHECKSIGADD.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{sig_dummy, num_one, pubkey32};
+        ScriptError err_csa{}, err_csa2{};
+        auto [res_csa, stack_csa] = run_tapscript(CScript() << OP_CHECKSIGADD, stack_in, false, err_csa);
+        auto [res_csa2, stack_csa2] = run_tapscript(CScript() << OP_CHECKSIGADD2, stack_in, false, err_csa2);
+        BOOST_CHECK(!res_csa);
+        BOOST_CHECK(!res_csa2);
+        BOOST_CHECK(stack_csa == stack_csa2);
+        BOOST_CHECK(err_csa == SCRIPT_ERR_SCHNORR_SIG);
+        BOOST_CHECK(err_csa2 == SCRIPT_ERR_SCHNORR_SIG);
+    }
+
+    // An empty signature pushes the unchanged number without failing, exactly
+    // like OP_CHECKSIGADD.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{std::vector<unsigned char>{}, num_one, pubkey32};
+        ScriptError err_csa{}, err_csa2{};
+        auto [res_csa, stack_csa] = run_tapscript(CScript() << OP_CHECKSIGADD, stack_in, true, err_csa);
+        auto [res_csa2, stack_csa2] = run_tapscript(CScript() << OP_CHECKSIGADD2, stack_in, true, err_csa2);
+        BOOST_CHECK(res_csa);
+        BOOST_CHECK(res_csa2);
+        BOOST_CHECK(stack_csa == stack_csa2);
+        BOOST_CHECK(stack_csa2.size() == 1);
+        BOOST_CHECK(stack_csa2[0] == num_one); // 1 + 0 = 1
+        BOOST_CHECK(err_csa == SCRIPT_ERR_OK);
+        BOOST_CHECK(err_csa2 == SCRIPT_ERR_OK);
+    }
+
+    // An empty public key fails the script, exactly like OP_CHECKSIGADD.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{sig_dummy, num_one, std::vector<unsigned char>{}};
+        ScriptError err_csa{}, err_csa2{};
+        auto [res_csa, stack_csa] = run_tapscript(CScript() << OP_CHECKSIGADD, stack_in, true, err_csa);
+        auto [res_csa2, stack_csa2] = run_tapscript(CScript() << OP_CHECKSIGADD2, stack_in, true, err_csa2);
+        BOOST_CHECK(!res_csa);
+        BOOST_CHECK(!res_csa2);
+        BOOST_CHECK(stack_csa == stack_csa2);
+        BOOST_CHECK(err_csa == SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
+        BOOST_CHECK(err_csa2 == SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
+    }
+
+    // OP_CHECKSIGADD2 requires 3 stack elements.
+    for (size_t n : {0u, 1u, 2u}) {
+        std::vector<std::vector<unsigned char>> stack_in(n, sig_dummy);
+        ScriptError err{};
+        auto [res, stack] = run_tapscript(CScript() << OP_CHECKSIGADD2, stack_in, true, err);
+        BOOST_CHECK(!res);
+        BOOST_CHECK(err == SCRIPT_ERR_INVALID_STACK_OPERATION);
+    }
+
+    // OP_CHECKSIGADD2 is no longer an OP_SUCCESSx opcode number, and its
+    // neighbors are unaffected.
+    BOOST_CHECK(!IsOpSuccess(OP_CHECKSIGADD2));
+    BOOST_CHECK(!IsOpSuccess(OP_CHECKSIG2)); // unchanged: also not OP_SUCCESSx
+    BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(189))); // the OP_SUCCESSx range now starts at 189
+    BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(254)));
+    BOOST_CHECK(!IsOpSuccess(static_cast<opcodetype>(255)));
+    BOOST_CHECK_EQUAL(GetOpName(OP_CHECKSIGADD2), "OP_CHECKSIGADD2");
 }
 
 BOOST_AUTO_TEST_CASE(script_PushData)

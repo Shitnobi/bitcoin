@@ -61,6 +61,7 @@ from test_framework.script import (
     OP_CHECKSIG,
     OP_CHECKSIG2,
     OP_CHECKSIGADD,
+    OP_CHECKSIGADD2,
     OP_CHECKSIGVERIFY,
     OP_CODESEPARATOR,
     OP_DROP,
@@ -1113,6 +1114,32 @@ def spenders_taproot_active():
     add_spender(spenders, "checksig2/badsig", leaf="pos", **common_cs2, **SINGLE_SIG, failure={"sighash": bitflipper(default_sighash)}, **ERR_SCHNORR_SIG)
     add_spender(spenders, "checksig2/emptykey", leaf="pos", **common_cs2, **SINGLE_SIG, failure={"leaf": "emptykey"}, **ERR_TAPSCRIPT_EMPTY_PUBKEY)
 
+    # == Test the OP_CHECKSIGADD2 duplicate opcode ==
+    # OP_CHECKSIGADD2 is a duplicate of OP_CHECKSIGADD in Tapscript, added so
+    # that OP_CHECKSIGADD can be deactivated in the future without affecting it
+    # (and vice versa). Verify that it behaves exactly like OP_CHECKSIGADD.
+    csa2_scripts = [
+        ("pos", CScript([csa_low_val, pubs[6], OP_CHECKSIGADD2, csa_low_result, OP_EQUAL])),
+        ("oversize", CScript([CScriptNum(OVERSIZE_NUMBER), pubs[6], OP_CHECKSIGADD2])),
+        ("missingnum", CScript([pubs[6], OP_CHECKSIGADD2, OP_1, OP_EQUAL])),
+        ("emptykey", CScript([csa_low_val, OP_0, OP_CHECKSIGADD2, csa_low_result, OP_EQUAL])),
+    ]
+    tap_csa2 = taproot_construct(pubs[5], csa2_scripts)
+    common_csa2 = {
+        "hashtype": hashtype,
+        "key": secs[6],
+        "tap": tap_csa2,
+    }
+    # A valid spend works and verifies the OP_CHECKSIGADD2 result.
+    add_spender(spenders, "checksigadd2/pos", leaf="pos", **common_csa2, **SINGLE_SIG)
+    # An oversized numeric argument, a missing stack element, an invalid
+    # signature, and an empty public key all fail the script, exactly like
+    # OP_CHECKSIGADD.
+    add_spender(spenders, "checksigadd2/oversize", leaf="pos", **common_csa2, **SINGLE_SIG, failure={"leaf": "oversize"}, **ERR_SCRIPT_NUM)
+    add_spender(spenders, "checksigadd2/missingnum", leaf="pos", **common_csa2, **SINGLE_SIG, failure={"leaf": "missingnum"}, **ERR_INVALID_STACK_OPERATION)
+    add_spender(spenders, "checksigadd2/badsig", leaf="pos", **common_csa2, **SINGLE_SIG, failure={"sighash": bitflipper(default_sighash)}, **ERR_SCHNORR_SIG)
+    add_spender(spenders, "checksigadd2/emptykey", leaf="pos", **common_csa2, **SINGLE_SIG, failure={"leaf": "emptykey"}, **ERR_TAPSCRIPT_EMPTY_PUBKEY)
+
     # == Test for sigops ratio limit ==
 
     # Given a number n, and a public key pk, functions that produce a (CScript, sigops). Each script takes as
@@ -1280,6 +1307,13 @@ def spenders_taproot_active():
             for hashtype in VALID_SIGHASHES_ECDSA + [random.randrange(0x04, 0x80), random.randrange(0x84, 0x100)]:
                 standard = hashtype in VALID_SIGHASHES_ECDSA and (p2sh or witv0)
                 add_spender(spenders, "compat/nocsa2", hashtype=hashtype, p2sh=p2sh, witv0=witv0, standard=standard, script=CScript([OP_IF, OP_11, pubkey1, OP_CHECKSIG2, OP_12, OP_EQUAL, OP_ELSE, pubkey1, OP_CHECKSIG, OP_ENDIF]), key=eckey1, sigops_weight=4-3*witv0, inputs=[getter("sign"), b''], failure={"inputs": [getter("sign"), b'\x01']}, **ERR_BAD_OPCODE)
+
+    # Verify that OP_CHECKSIGADD2 wasn't accidentally added to pre-taproot validation logic.
+    for p2sh in [False, True]:
+        for witv0 in [False, True]:
+            for hashtype in VALID_SIGHASHES_ECDSA + [random.randrange(0x04, 0x80), random.randrange(0x84, 0x100)]:
+                standard = hashtype in VALID_SIGHASHES_ECDSA and (p2sh or witv0)
+                add_spender(spenders, "compat/nocsa2b", hashtype=hashtype, p2sh=p2sh, witv0=witv0, standard=standard, script=CScript([OP_IF, OP_11, pubkey1, OP_CHECKSIGADD2, OP_12, OP_EQUAL, OP_ELSE, pubkey1, OP_CHECKSIG, OP_ENDIF]), key=eckey1, sigops_weight=4-3*witv0, inputs=[getter("sign"), b''], failure={"inputs": [getter("sign"), b'\x01']}, **ERR_BAD_OPCODE)
 
     # == sighash caching tests ==
 

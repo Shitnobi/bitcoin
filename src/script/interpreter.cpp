@@ -457,12 +457,16 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
             if (vchPushValue.size() > MAX_SCRIPT_ELEMENT_SIZE)
                 return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
 
-            // OP_CHECKSIG2 is a duplicate of OP_CHECKSIG, added so that OP_CHECKSIG
-            // can be deactivated in the future without affecting OP_CHECKSIG2 (and
-            // vice versa): in Tapscript, run the existing OP_CHECKSIG logic itself.
-            // Outside Tapscript, OP_CHECKSIG2 is not rewritten and remains a bad
-            // opcode (the switch's default case below).
-            if (sigversion == SigVersion::TAPSCRIPT && opcode == OP_CHECKSIG2) opcode = OP_CHECKSIG;
+            // OP_CHECKSIG2 and OP_CHECKSIGADD2 are duplicates of OP_CHECKSIG and
+            // OP_CHECKSIGADD, added so that those opcodes can be deactivated in the
+            // future without affecting the duplicates (and vice versa): in
+            // Tapscript, run the existing opcode's logic itself. Outside Tapscript,
+            // the duplicates are not rewritten and remain bad opcodes (the switch's
+            // default case below).
+            if (sigversion == SigVersion::TAPSCRIPT) {
+                if (opcode == OP_CHECKSIG2) opcode = OP_CHECKSIG;
+                if (opcode == OP_CHECKSIGADD2) opcode = OP_CHECKSIGADD;
+            }
 
             if (sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0) {
                 // Note how OP_RESERVED does not count towards the opcode limit.
