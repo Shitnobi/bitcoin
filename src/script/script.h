@@ -215,6 +215,12 @@ enum opcodetype
     // Opcode added by BIP 342 (Tapscript)
     OP_CHECKSIGADD = 0xba,
 
+    // Duplicate of OP_CHECKSIG, added so that OP_CHECKSIG can be deactivated
+    // in the future without affecting this opcode (and vice versa). It takes
+    // over the OP_SUCCESSx opcode number 187 (BIP 342). Like OP_CHECKSIGADD,
+    // it is only available in Tapscript.
+    OP_CHECKSIG2 = 0xbb,
+
     OP_INVALIDOPCODE = 0xff,
 };
 
