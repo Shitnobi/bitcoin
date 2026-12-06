@@ -985,6 +985,130 @@ BOOST_AUTO_TEST_CASE(script_json_test)
     }
 }
 
+// Mock signature checker for Tapscript signature verification. It accepts (or
+// rejects) any signature regardless of the actual signature data, so that the
+// Tapscript signature opcodes can be tested without real signatures.
+class MockTapscriptSignatureChecker : public BaseSignatureChecker {
+    const bool m_accept;
+
+public:
+    explicit MockTapscriptSignatureChecker(bool accept) : m_accept(accept) {}
+
+    bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
+    {
+        if (m_accept) return true;
+        if (serror) *serror = SCRIPT_ERR_SCHNORR_SIG;
+        return false;
+    }
+};
+
+BOOST_AUTO_TEST_CASE(script_checksig2)
+{
+    // OP_CHECKSIG2 is a duplicate of OP_CHECKSIG in Tapscript: its verification
+    // logic simply calls the existing OP_CHECKSIG code. Verify that it is not
+    // available outside Tapscript, that it behaves exactly like OP_CHECKSIG,
+    // and that its opcode number is no longer an OP_SUCCESSx number.
+
+    // OP_CHECKSIG2 is not available in pre-Tapscript contexts.
+    {
+        std::vector<std::vector<unsigned char>> stack;
+        ScriptExecutionData execdata;
+        ScriptError err;
+        BOOST_CHECK_MESSAGE(!EvalScript(stack, CScript() << OP_CHECKSIG2, gFlags, BaseSignatureChecker(), SigVersion::BASE, execdata, &err), "OP_CHECKSIG2 in BASE should fail");
+        BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_BAD_OPCODE, "OP_CHECKSIG2 in BASE should be a bad opcode");
+        BOOST_CHECK_MESSAGE(!EvalScript(stack, CScript() << OP_CHECKSIG2, gFlags, BaseSignatureChecker(), SigVersion::WITNESS_V0, execdata, &err), "OP_CHECKSIG2 in WITNESS_V0 should fail");
+        BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_BAD_OPCODE, "OP_CHECKSIG2 in WITNESS_V0 should be a bad opcode");
+    }
+
+    const std::vector<unsigned char> sig_dummy(64, 0x01);
+    const std::vector<unsigned char> pubkey32(32, 0x02);
+
+    // Run a script in Tapscript with the mock checker, returning the result and
+    // the resulting stack.
+    const auto run_tapscript = [](const CScript& script, std::vector<std::vector<unsigned char>> stack, bool accept, ScriptError& err) {
+        ScriptExecutionData execdata;
+        execdata.m_validation_weight_left_init = true;
+        execdata.m_validation_weight_left = 10000;
+        MockTapscriptSignatureChecker checker(accept);
+        const bool result = EvalScript(stack, script, SCRIPT_VERIFY_NONE, checker, SigVersion::TAPSCRIPT, execdata, &err);
+        return std::make_pair(result, std::move(stack));
+    };
+
+    // A valid signature pushes true, and the result is identical to OP_CHECKSIG.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{sig_dummy, pubkey32};
+        ScriptError err_cs{}, err_cs2{};
+        auto [res_cs, stack_cs] = run_tapscript(CScript() << OP_CHECKSIG, stack_in, true, err_cs);
+        auto [res_cs2, stack_cs2] = run_tapscript(CScript() << OP_CHECKSIG2, stack_in, true, err_cs2);
+        BOOST_CHECK(res_cs);
+        BOOST_CHECK(res_cs2);
+        BOOST_CHECK(stack_cs == stack_cs2);
+        BOOST_CHECK(stack_cs2.size() == 1);
+        BOOST_CHECK(stack_cs2[0] == std::vector<unsigned char>(1, 1)); // true
+        BOOST_CHECK(err_cs == SCRIPT_ERR_OK);
+        BOOST_CHECK(err_cs2 == SCRIPT_ERR_OK);
+    }
+
+    // A non-empty but rejected signature fails the script, exactly like OP_CHECKSIG.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{sig_dummy, pubkey32};
+        ScriptError err_cs{}, err_cs2{};
+        auto [res_cs, stack_cs] = run_tapscript(CScript() << OP_CHECKSIG, stack_in, false, err_cs);
+        auto [res_cs2, stack_cs2] = run_tapscript(CScript() << OP_CHECKSIG2, stack_in, false, err_cs2);
+        BOOST_CHECK(!res_cs);
+        BOOST_CHECK(!res_cs2);
+        BOOST_CHECK(stack_cs == stack_cs2);
+        BOOST_CHECK(err_cs == SCRIPT_ERR_SCHNORR_SIG);
+        BOOST_CHECK(err_cs2 == SCRIPT_ERR_SCHNORR_SIG);
+    }
+
+    // An empty signature pushes false without failing, exactly like OP_CHECKSIG.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{std::vector<unsigned char>{}, pubkey32};
+        ScriptError err_cs{}, err_cs2{};
+        auto [res_cs, stack_cs] = run_tapscript(CScript() << OP_CHECKSIG, stack_in, true, err_cs);
+        auto [res_cs2, stack_cs2] = run_tapscript(CScript() << OP_CHECKSIG2, stack_in, true, err_cs2);
+        BOOST_CHECK(res_cs);
+        BOOST_CHECK(res_cs2);
+        BOOST_CHECK(stack_cs == stack_cs2);
+        BOOST_CHECK(stack_cs2.size() == 1);
+        BOOST_CHECK(stack_cs2[0] == std::vector<unsigned char>(0)); // false
+        BOOST_CHECK(err_cs == SCRIPT_ERR_OK);
+        BOOST_CHECK(err_cs2 == SCRIPT_ERR_OK);
+    }
+
+    // An empty public key fails the script, exactly like OP_CHECKSIG.
+    {
+        const std::vector<std::vector<unsigned char>> stack_in{sig_dummy, std::vector<unsigned char>{}};
+        ScriptError err_cs{}, err_cs2{};
+        auto [res_cs, stack_cs] = run_tapscript(CScript() << OP_CHECKSIG, stack_in, true, err_cs);
+        auto [res_cs2, stack_cs2] = run_tapscript(CScript() << OP_CHECKSIG2, stack_in, true, err_cs2);
+        BOOST_CHECK(!res_cs);
+        BOOST_CHECK(!res_cs2);
+        BOOST_CHECK(stack_cs == stack_cs2);
+        BOOST_CHECK(err_cs == SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
+        BOOST_CHECK(err_cs2 == SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
+    }
+
+    // OP_CHECKSIG2 requires 2 stack elements.
+    for (size_t n : {0u, 1u}) {
+        std::vector<std::vector<unsigned char>> stack_in(n, sig_dummy);
+        ScriptError err{};
+        auto [res, stack] = run_tapscript(CScript() << OP_CHECKSIG2, stack_in, true, err);
+        BOOST_CHECK(!res);
+        BOOST_CHECK(err == SCRIPT_ERR_INVALID_STACK_OPERATION);
+    }
+
+    // OP_CHECKSIG2 is no longer an OP_SUCCESSx opcode number, and its neighbors
+    // are unaffected.
+    BOOST_CHECK(!IsOpSuccess(OP_CHECKSIG2));
+    BOOST_CHECK(!IsOpSuccess(OP_CHECKSIGADD)); // unchanged: a real opcode, not OP_SUCCESSx
+    BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(188))); // the OP_SUCCESSx range now starts at 188
+    BOOST_CHECK(IsOpSuccess(static_cast<opcodetype>(254)));
+    BOOST_CHECK(!IsOpSuccess(static_cast<opcodetype>(255)));
+    BOOST_CHECK_EQUAL(GetOpName(OP_CHECKSIG2), "OP_CHECKSIG2");
+}
+
 BOOST_AUTO_TEST_CASE(script_PushData)
 {
     // Check that PUSHDATA1, PUSHDATA2, and PUSHDATA4 create the same value on
