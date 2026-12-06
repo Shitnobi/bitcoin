@@ -414,6 +414,39 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
     assert(false);
 }
 
+/** Helper for OP_CHECKSIG and OP_CHECKSIGVERIFY.
+ *
+ * Performs the signature check (via EvalChecksig) and the stack manipulation
+ * associated with it. verify is true for OP_CHECKSIGVERIFY semantics.
+ * A return value of false means the script fails entirely (serror is set).
+ */
+static bool EvalChecksigOp(std::vector<valtype>& stack, bool verify, CScript::const_iterator pbegincodehash, CScript::const_iterator pend, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror)
+{
+    static const valtype vchFalse(0);
+    static const valtype vchTrue(1, 1);
+
+    // (sig pubkey -- bool)
+    if (stack.size() < 2)
+        return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+
+    valtype& vchSig    = stacktop(-2);
+    valtype& vchPubKey = stacktop(-1);
+
+    bool fSuccess = true;
+    if (!EvalChecksig(vchSig, vchPubKey, pbegincodehash, pend, execdata, flags, checker, sigversion, serror, fSuccess)) return false;
+    popstack(stack);
+    popstack(stack);
+    stack.push_back(fSuccess ? vchTrue : vchFalse);
+    if (verify)
+    {
+        if (fSuccess)
+            popstack(stack);
+        else
+            return set_error(serror, SCRIPT_ERR_CHECKSIGVERIFY);
+    }
+    return true;
+}
+
 bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
 {
     static const CScriptNum bnZero(0);
@@ -1064,28 +1097,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
 
                 case OP_CHECKSIG:
                 case OP_CHECKSIGVERIFY:
-                {
-                    // (sig pubkey -- bool)
-                    if (stack.size() < 2)
-                        return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
-
-                    valtype& vchSig    = stacktop(-2);
-                    valtype& vchPubKey = stacktop(-1);
-
-                    bool fSuccess = true;
-                    if (!EvalChecksig(vchSig, vchPubKey, pbegincodehash, pend, execdata, flags, checker, sigversion, serror, fSuccess)) return false;
-                    popstack(stack);
-                    popstack(stack);
-                    stack.push_back(fSuccess ? vchTrue : vchFalse);
-                    if (opcode == OP_CHECKSIGVERIFY)
-                    {
-                        if (fSuccess)
-                            popstack(stack);
-                        else
-                            return set_error(serror, SCRIPT_ERR_CHECKSIGVERIFY);
-                    }
-                }
-                break;
+                    if (!EvalChecksigOp(stack, opcode == OP_CHECKSIGVERIFY, pbegincodehash, pend, execdata, flags, checker, sigversion, serror)) return false;
+                    break;
 
                 case OP_CHECKSIGADD:
                 {
